@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Bluekey</string>
+    <string name="fgs_channel_name">Bluetooth Input Session</string>
+    <string name="fgs_channel_description">Keeps your wireless trackpad and keyboard connection active</string>
+    <string name="fgs_notification_title">Bluekey Wireless Input Active</string>
+    <string name="fgs_notification_waiting">Ready for PC Bluetooth connection</string>
+    <string name="fgs_notification_connected">Connected to %1$s</string>
+    <string name="fgs_action_disconnect">Disconnect</string>
+</resources>
