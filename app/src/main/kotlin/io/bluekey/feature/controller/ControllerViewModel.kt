@@ -40,6 +40,8 @@ class ControllerViewModel(
 
   private var flingJob: Job? = null
   private var tapClickJob: Job? = null
+  private var pinchCtrlReleaseJob: Job? = null
+  private var pinchStepBuffer = 0f
 
   val trackpadProcessor: TrackpadGestureProcessor = TrackpadGestureProcessor(
     listener = object : TrackpadOutputListener {
@@ -81,6 +83,32 @@ class ControllerViewModel(
       override fun onCancelScrollFling() {
         flingJob?.cancel()
       }
+
+      override fun onPinchStart() {
+        pinchCtrlReleaseJob?.cancel()
+        keyboardController.setTransientCtrl(true)
+      }
+
+      override fun onPinchZoom(deltaSteps: Float) {
+        pinchCtrlReleaseJob?.cancel()
+        pinchStepBuffer += deltaSteps
+        val wholeSteps = pinchStepBuffer.toInt()
+        if (wholeSteps != 0) {
+          pinchStepBuffer -= wholeSteps.toFloat()
+          keyboardController.setTransientCtrl(true)
+          onSubmitSmoothMotion(trackpadProcessor.currentButtonsMask, 0f, 0f, wholeSteps.toFloat(), 0f)
+        }
+      }
+
+      override fun onPinchEnd() {
+        pinchStepBuffer = 0f
+        pinchCtrlReleaseJob?.cancel()
+        pinchCtrlReleaseJob = viewModelScope.launch {
+          // Allow the 18ms motion pump to flush the final Ctrl+Wheel packet before releasing Ctrl.
+          delay(80L)
+          keyboardController.setTransientCtrl(false)
+        }
+      }
     },
   )
 
@@ -92,6 +120,8 @@ class ControllerViewModel(
           pointerAcceleration = current.pointerAcceleration,
           scrollSensitivity = current.scrollSensitivity,
           naturalScroll = current.naturalScroll,
+          ergonomicScrollEnabled = current.ergonomicScrollEnabled,
+          ergonomicScrollRegion = current.ergonomicScrollRegion,
         )
       }
     }
@@ -99,11 +129,17 @@ class ControllerViewModel(
     viewModelScope.launch {
       transportState.collect { state ->
         if (state !is TransportState.Connected) {
+          pinchCtrlReleaseJob?.cancel()
+          pinchStepBuffer = 0f
           keyboardController.releaseAll()
           trackpadProcessor.reset()
         }
       }
     }
+  }
+
+  fun setKeyboardHeightDp(heightDp: Float) {
+    settingsStore.update { it.copy(keyboardHeightDp = heightDp) }
   }
 
   fun toggleKeyboardExpanded() {
@@ -123,6 +159,8 @@ class ControllerViewModel(
 
   fun onLifecycleVisibilityChanged(visible: Boolean) {
     if (!visible) {
+      pinchCtrlReleaseJob?.cancel()
+      pinchStepBuffer = 0f
       keyboardController.releaseAll()
       trackpadProcessor.reset()
     }

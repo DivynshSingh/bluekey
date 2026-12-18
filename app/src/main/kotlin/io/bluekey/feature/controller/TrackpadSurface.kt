@@ -28,34 +28,49 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.bluekey.core.protocol.MouseButtons
+import io.bluekey.data.ErgonomicScrollRegion
 
 @Composable
 fun TrackpadSurface(
   processor: TrackpadGestureProcessor,
   isConnected: Boolean,
   hapticsEnabled: Boolean,
+  ergonomicScrollEnabled: Boolean = false,
+  ergonomicScrollRegion: ErgonomicScrollRegion = ErgonomicScrollRegion.RIGHT_EDGE,
   modifier: Modifier = Modifier,
 ) {
   val density = LocalDensity.current
   val haptics = LocalHapticFeedback.current
   val activePoints = remember { mutableStateListOf<Offset>() }
+  var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
+  var ergonomicActiveNow by remember { mutableStateOf(false) }
 
   // Keep touch slop density-scaled cleanly
   val tapSlopPx = with(density) { 10.dp.toPx() }
-  LaunchedEffect(processor, tapSlopPx) {
-    processor.config = processor.config.copy(tapSlopPx = tapSlopPx)
+  val pinchSlopPx = with(density) { 9.dp.toPx() }
+  val pinchStepPx = with(density) { 10.dp.toPx() }
+  LaunchedEffect(processor, tapSlopPx, pinchSlopPx, pinchStepPx) {
+    processor.config = processor.config.copy(
+      tapSlopPx = tapSlopPx,
+      pinchSlopPx = pinchSlopPx,
+      pinchPixelsPerStep = pinchStepPx,
+    )
   }
 
   val borderColor =
@@ -71,13 +86,15 @@ fun TrackpadSurface(
     modifier = modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(16.dp))
+      .clipToBounds()
       .background(bgColor)
       .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+      .onSizeChanged { surfaceSize = it }
       .pointerInput(processor, hapticsEnabled) {
         awaitPointerEventScope {
           while (true) {
             val event = awaitPointerEvent()
-            val pressed = event.changes.filter { it.pressed }
+            val pressed = event.changes.filter { it.pressed && !it.isConsumed }
             activePoints.clear()
             pressed.forEach { activePoints.add(it.position) }
 
@@ -89,7 +106,13 @@ fun TrackpadSurface(
               )
             }
             val wasDragLock = (processor.currentButtonsMask and MouseButtons.LEFT) != 0
-            processor.onPointerFrame(mapped, event.changes.firstOrNull()?.uptimeMillis ?: System.currentTimeMillis())
+            processor.onPointerFrame(
+              pointers = mapped,
+              uptimeMillis = event.changes.firstOrNull()?.uptimeMillis ?: System.currentTimeMillis(),
+              surfaceWidthPx = surfaceSize.width.toFloat(),
+              surfaceHeightPx = surfaceSize.height.toFloat(),
+            )
+            ergonomicActiveNow = processor.ergonomicScrollActive
             val isDragLockNow = (processor.currentButtonsMask and MouseButtons.LEFT) != 0
             if (!wasDragLock && isDragLockNow && hapticsEnabled) {
               haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -99,8 +122,28 @@ fun TrackpadSurface(
         }
       },
   ) {
-    // Subtle corner grid dots + active finger glow
+    // Subtle corner grid dots + ergonomic scroll region strip + active finger glow
     Canvas(modifier = Modifier.fillMaxSize()) {
+      if (ergonomicScrollEnabled) {
+        val fraction = processor.config.ergonomicScrollFraction.coerceIn(0.08f, 0.45f)
+        val stripAlpha = if (ergonomicActiveNow) 0.20f else 0.09f
+        val (topLeft, rectSize) = when (ergonomicScrollRegion) {
+          ErgonomicScrollRegion.RIGHT_EDGE ->
+            Offset(size.width * (1f - fraction), 0f) to Size(size.width * fraction, size.height)
+          ErgonomicScrollRegion.LEFT_EDGE ->
+            Offset.Zero to Size(size.width * fraction, size.height)
+          ErgonomicScrollRegion.TOP_EDGE ->
+            Offset.Zero to Size(size.width, size.height * fraction)
+          ErgonomicScrollRegion.BOTTOM_EDGE ->
+            Offset(0f, size.height * (1f - fraction)) to Size(size.width, size.height * fraction)
+        }
+        drawRect(
+          color = glowColor.copy(alpha = stripAlpha),
+          topLeft = topLeft,
+          size = rectSize,
+        )
+      }
+
       val dotColor = borderColor.copy(alpha = 0.35f)
       val step = 28.dp.toPx()
       var y = step
@@ -148,7 +191,11 @@ fun TrackpadSurface(
           textAlign = TextAlign.Center,
         )
         Text(
-          text = "1F Move / Tap Click • 2F Scroll / Right-Click • 3F Middle-Click",
+          text = if (ergonomicScrollEnabled) {
+            "1F Move/Tap • 2F Scroll/Pinch/Right • ${ergonomicScrollRegion.label} Scroll"
+          } else {
+            "1F Move / Tap Click • 2F Scroll / Pinch / Right • 3F Mid"
+          },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
           textAlign = TextAlign.Center,
@@ -165,21 +212,24 @@ fun TrackpadDividerBar(
   hapticsEnabled: Boolean,
   processor: TrackpadGestureProcessor,
   onToggleKeyboard: () -> Unit,
+  compact: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val haptics = LocalHapticFeedback.current
+  val barHeight = if (compact) 34.dp else 40.dp
+  val buttonHeight = if (compact) 30.dp else 36.dp
 
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .height(40.dp),
+      .height(barHeight),
     horizontalArrangement = Arrangement.spacedBy(6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     if (showClickBar) {
       TrackpadClickButton(
         label = "Left",
-        modifier = Modifier.weight(1.4f),
+        modifier = Modifier.weight(1.4f).height(buttonHeight),
         onPressChange = { pressed ->
           if (pressed && hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
           processor.setClickBarButton(MouseButtons.LEFT, pressed)
@@ -187,7 +237,7 @@ fun TrackpadDividerBar(
       )
       TrackpadClickButton(
         label = "Mid",
-        modifier = Modifier.weight(0.8f),
+        modifier = Modifier.weight(0.8f).height(buttonHeight),
         onPressChange = { pressed ->
           if (pressed && hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
           processor.setClickBarButton(MouseButtons.MIDDLE, pressed)
@@ -195,7 +245,7 @@ fun TrackpadDividerBar(
       )
       TrackpadClickButton(
         label = "Right",
-        modifier = Modifier.weight(1.4f),
+        modifier = Modifier.weight(1.4f).height(buttonHeight),
         onPressChange = { pressed ->
           if (pressed && hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
           processor.setClickBarButton(MouseButtons.RIGHT, pressed)
@@ -205,32 +255,49 @@ fun TrackpadDividerBar(
       Box(modifier = Modifier.weight(1f))
     }
 
-    Surface(
-      onClick = {
-        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        onToggleKeyboard()
-      },
-      shape = RoundedCornerShape(10.dp),
-      color = MaterialTheme.colorScheme.secondaryContainer,
-      modifier = Modifier.height(36.dp),
+    KeyboardToggleButton(
+      keyboardExpanded = keyboardExpanded,
+      hapticsEnabled = hapticsEnabled,
+      onToggleKeyboard = onToggleKeyboard,
+      modifier = Modifier.height(buttonHeight),
+    )
+  }
+}
+
+@Composable
+internal fun KeyboardToggleButton(
+  keyboardExpanded: Boolean,
+  hapticsEnabled: Boolean,
+  onToggleKeyboard: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val haptics = LocalHapticFeedback.current
+  Surface(
+    onClick = {
+      if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+      onToggleKeyboard()
+    },
+    shape = RoundedCornerShape(10.dp),
+    color = MaterialTheme.colorScheme.secondaryContainer,
+    modifier = modifier,
+  ) {
+    Box(
+      modifier = Modifier.padding(horizontal = 12.dp),
+      contentAlignment = Alignment.Center,
     ) {
-      Box(
-        modifier = Modifier.padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = if (keyboardExpanded) "Hide Keys v" else "Show Keys ^",
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSecondaryContainer,
-        )
-      }
+      Text(
+        text = if (keyboardExpanded) "Hide Keys v" else "Show Keys ^",
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        maxLines = 1,
+      )
     }
   }
 }
 
 @Composable
-private fun TrackpadClickButton(
+internal fun TrackpadClickButton(
   label: String,
   onPressChange: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
@@ -239,7 +306,6 @@ private fun TrackpadClickButton(
 
   Box(
     modifier = modifier
-      .height(36.dp)
       .clip(RoundedCornerShape(10.dp))
       .background(
         if (isPressed) {

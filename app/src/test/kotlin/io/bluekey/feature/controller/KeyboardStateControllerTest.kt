@@ -89,4 +89,41 @@ class KeyboardStateControllerTest {
     assertTrue(kbd.activeKeycodes.isEmpty())
     assertEquals(ConsumerUsage.NONE.usageId, consumer.usageId)
   }
+
+  @Test
+  fun transientCtrlSetsAndClearsCtrlWithoutCorruptingUserLatches() {
+    val commands = mutableListOf<InputCommand>()
+    val controller = KeyboardStateController { commands += it }
+
+    controller.onModifierPress(ModifierKey.SHIFT)
+    controller.onModifierRelease(ModifierKey.SHIFT)
+
+    controller.setTransientCtrl(true)
+    val withCtrl = commands.last() as InputCommand.KeyboardState
+    assertEquals(HidKeycodes.MOD_LEFT_SHIFT or HidKeycodes.MOD_LEFT_CTRL, withCtrl.modifiersMask)
+
+    controller.setTransientCtrl(false)
+    val releasedCtrl = commands.last() as InputCommand.KeyboardState
+    assertEquals(HidKeycodes.MOD_LEFT_SHIFT, releasedCtrl.modifiersMask)
+    assertEquals(ModifierLatchState.ONE_SHOT, controller.uiState.value.modifierStates[ModifierKey.SHIFT])
+  }
+
+  @Test
+  fun spacebarScrubberEmitsLeftAndRightArrowStepsWithoutTriggeringUnderSlop() {
+    val scrubber = SpacebarScrubber(activationSlopPx = 20f, stepPx = 25f)
+    scrubber.onDown(200f)
+
+    // Tiny jitter below 20px does not activate scrubbing
+    assertTrue(scrubber.onMove(212f).isEmpty())
+    assertTrue(!scrubber.isScrubbing)
+
+    // Drag right to +55px -> activates scrubbing & emits two RIGHT steps (55 / 25 = 2)
+    val rightArrows = scrubber.onMove(255f)
+    assertTrue(scrubber.isScrubbing)
+    assertEquals(listOf(HidKeycodes.KEY_RIGHT_ARROW, HidKeycodes.KEY_RIGHT_ARROW), rightArrows)
+
+    // Drag left by -30px -> emits one LEFT step
+    val leftArrows = scrubber.onMove(225f)
+    assertEquals(listOf(HidKeycodes.KEY_LEFT_ARROW), leftArrows)
+  }
 }

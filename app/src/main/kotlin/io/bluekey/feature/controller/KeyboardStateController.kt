@@ -61,6 +61,7 @@ class KeyboardStateController(
   private val latchedModifiers = ModifierKey.entries.associateWith { ModifierLatchState.OFF }.toMutableMap()
   private var activeConsumerUsage: ConsumerUsage? = null
   private var currentLayer = KeyboardLayer.ALPHA
+  private var transientCtrlActive = false
 
   fun setLayer(layer: KeyboardLayer) {
     if (currentLayer == layer) return
@@ -131,9 +132,16 @@ class KeyboardStateController(
     }
   }
 
+  fun setTransientCtrl(active: Boolean) {
+    if (transientCtrlActive == active) return
+    transientCtrlActive = active
+    emitCurrentKeyboardReport()
+  }
+
   fun releaseAll() {
     heldKeyMap.clear()
     autoShiftCount = 0
+    transientCtrlActive = false
     heldModifierMaskCount.clear()
     modifierUsedAsChord.clear()
     ModifierKey.entries.forEach { latchedModifiers[it] = ModifierLatchState.OFF }
@@ -173,6 +181,9 @@ class KeyboardStateController(
     if (autoShiftCount > 0) {
       mask = mask or HidKeycodes.MOD_LEFT_SHIFT
     }
+    if (transientCtrlActive) {
+      mask = mask or HidKeycodes.MOD_LEFT_CTRL
+    }
     return mask
   }
 
@@ -188,5 +199,52 @@ class KeyboardStateController(
       heldModifiers = heldModifierMaskCount.keys.toSet(),
       pressedKeyIds = heldKeyMap.keys.toSet(),
     )
+  }
+}
+
+/**
+ * Tracks horizontal drag deltas across the spacebar to emit left/right typing cursor steps
+ * once horizontal travel passes the activation threshold.
+ */
+internal class SpacebarScrubber(
+  private val activationSlopPx: Float = 24f,
+  private val stepPx: Float = 28f,
+) {
+  private var startX = 0f
+  private var lastX = 0f
+  private var scrubAccumPx = 0f
+  var isScrubbing: Boolean = false
+    private set
+
+  fun onDown(x: Float) {
+    startX = x
+    lastX = x
+    scrubAccumPx = 0f
+    isScrubbing = false
+  }
+
+  fun onMove(x: Float): List<Int> {
+    val dx = x - lastX
+    lastX = x
+    if (!isScrubbing) {
+      if (kotlin.math.abs(x - startX) < activationSlopPx) {
+        return emptyList()
+      }
+      isScrubbing = true
+      scrubAccumPx = x - startX
+    } else {
+      scrubAccumPx += dx
+    }
+    val keycodes = mutableListOf<Int>()
+    val step = stepPx.coerceAtLeast(8f)
+    while (scrubAccumPx >= step) {
+      keycodes += HidKeycodes.KEY_RIGHT_ARROW
+      scrubAccumPx -= step
+    }
+    while (scrubAccumPx <= -step) {
+      keycodes += HidKeycodes.KEY_LEFT_ARROW
+      scrubAccumPx += step
+    }
+    return keycodes
   }
 }

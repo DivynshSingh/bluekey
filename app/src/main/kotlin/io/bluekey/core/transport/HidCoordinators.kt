@@ -97,10 +97,10 @@ internal class HidRegistrationCoordinator(
  */
 internal class HidConnectionCoordinator(
   private val facade: HidConnectionFacade,
-  private val connectionTimeoutMillis: Long = 10_000L,
+  private val connectionTimeoutMillis: Long = 8_000L,
   private val disconnectTimeoutMillis: Long = 3_000L,
   private val retryDelayMillis: Long = 600L,
-  private val maxAttempts: Int = 2,
+  private val maxAttempts: Int = 1,
   private val pollIntervalMillis: Long = 50L,
   private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {

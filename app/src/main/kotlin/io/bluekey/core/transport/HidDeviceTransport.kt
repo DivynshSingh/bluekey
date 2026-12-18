@@ -52,7 +52,7 @@ class HidDeviceTransport(
     const val TAG = "BluekeyHID"
     const val PROXY_TIMEOUT_MS = 8_000L
     const val POST_REGISTER_CONNECT_DELAY_MS = 600L
-    const val MOTION_FLUSH_INTERVAL_MS = 8L // ~125 Hz cadence
+    const val MOTION_FLUSH_INTERVAL_MS = 18L // ~55 Hz: smooth pointer while sharing 2.4 GHz combo radios cleanly
   }
 
   private val appContext = context.applicationContext
@@ -201,6 +201,7 @@ class HidDeviceTransport(
   private val hidCallback = object : BluetoothHidDevice.Callback() {
     @SuppressLint("MissingPermission")
     override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
+      Log.i(TAG, "onAppStatusChanged(registered=$registered, plugged=${pluggedDevice?.address})")
       appRegisteredFlow.value = registered
       if (!registered) {
         handleDisconnectedHost()
@@ -237,6 +238,7 @@ class HidDeviceTransport(
     @SuppressLint("MissingPermission")
     override fun onConnectionStateChanged(device: BluetoothDevice?, state: Int) {
       val address = device?.address ?: return
+      Log.i(TAG, "onConnectionStateChanged(device=$address, state=$state, bond=${device.bondState})")
       val linkState = when (state) {
         BluetoothProfile.STATE_CONNECTED -> HostLinkState.CONNECTED
         BluetoothProfile.STATE_CONNECTING -> HostLinkState.CONNECTING
@@ -247,11 +249,13 @@ class HidDeviceTransport(
 
       when (state) {
         BluetoothProfile.STATE_CONNECTING -> {
+          registry.stopDiscovery()
           val hostName = safeDeviceName(device)
           _state.value = TransportState.Connecting(hostName, address)
           updateDiagnostics("Connecting to $hostName...")
         }
         BluetoothProfile.STATE_CONNECTED -> {
+          registry.stopDiscovery()
           if (canAdoptIncomingHost(
               incomingAddress = address,
               requestedAddress = requestedHostAddress,
@@ -277,6 +281,7 @@ class HidDeviceTransport(
       val hid = hidProfile ?: return
       val target = device ?: return
       val reportId = id.toInt() and 0xFF
+      Log.i(TAG, "onGetReport(device=${target.address}, type=$type, id=$reportId, buf=$bufferSize)")
       if (type != BluetoothHidDevice.REPORT_TYPE_INPUT) {
         runCatching { hid.reportError(target, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ) }
         return
@@ -291,10 +296,12 @@ class HidDeviceTransport(
 
     override fun onSetProtocol(device: BluetoothDevice?, protocol: Byte) {
       protocolMode = protocol.toInt() and 0xFF
+      Log.i(TAG, "onSetProtocol(device=${device?.address}, protocol=$protocolMode)")
       updateDiagnostics("Protocol mode set to $protocolMode")
     }
 
     override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
+      Log.i(TAG, "onSetReport(device=${device?.address}, type=$type, id=${id.toInt() and 0xFF}, len=${data?.size ?: 0})")
       if (type == BluetoothHidDevice.REPORT_TYPE_OUTPUT &&
         (id.toInt() and 0xFF) == HidReportDescriptor.REPORT_ID_KEYBOARD
       ) {
@@ -344,6 +351,7 @@ class HidDeviceTransport(
         return@withLock true
       }
 
+      registry.stopDiscovery()
       _state.value = TransportState.Registering
       updateDiagnostics("Binding HID Device profile...")
 
@@ -407,8 +415,15 @@ class HidDeviceTransport(
         _state.value = TransportState.Error("Invalid Bluetooth device address")
         return@launch
       }
+      if (device.bondState != BluetoothDevice.BOND_BONDED) {
+        Log.w(TAG, "connectToHost aborted: device=$address bondState=${device.bondState} != BOND_BONDED")
+        _state.value = TransportState.Ready
+        updateDiagnostics("Device is not bonded yet. Complete Bluetooth pairing on PC first.")
+        return@launch
+      }
       registry.stopDiscovery()
       val hostName = safeDeviceName(device)
+      Log.i(TAG, "connectToHost(address=$address, name=$hostName, bondState=${device.bondState})")
       requestedHostAddress = address
       manualRequestPending = true
       disconnectingOrRecovering = false
@@ -417,6 +432,7 @@ class HidDeviceTransport(
 
       delay(POST_REGISTER_CONNECT_DELAY_MS)
       val result = connectionCoordinator.connect(address = address, allowHostSwitch = true)
+      Log.i(TAG, "connectToHost result=$result for address=$address")
       manualRequestPending = false
 
       when (result) {
@@ -558,8 +574,12 @@ class HidDeviceTransport(
         if (closed || epoch != connectionEpoch.get() || activeHost?.address != host.address) {
           return@submit
         }
-        runCatching { hid.sendReport(host, reportId, payload) }
-          .onFailure { Log.w(TAG, "sendReport failed for id=$reportId", it) }
+        runCatching {
+          val ok = hid.sendReport(host, reportId, payload)
+          if (!ok) {
+            Log.w(TAG, "sendReport returned false for id=$reportId len=${payload.size}")
+          }
+        }.onFailure { Log.w(TAG, "sendReport failed for id=$reportId", it) }
       }
     }
   }

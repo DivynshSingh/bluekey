@@ -8,6 +8,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class ErgonomicScrollRegion(val label: String) {
+  RIGHT_EDGE("Right Edge"),
+  LEFT_EDGE("Left Edge"),
+  TOP_EDGE("Top Edge"),
+  BOTTOM_EDGE("Bottom Edge");
+
+  companion object {
+    fun fromName(raw: String?): ErgonomicScrollRegion =
+      entries.firstOrNull { it.name == raw } ?: RIGHT_EDGE
+  }
+}
+
 data class BluekeySettings(
   val pointerSensitivity: Float = 1.35f,
   val pointerAcceleration: Float = 0.65f,
@@ -16,9 +28,16 @@ data class BluekeySettings(
   val showClickBar: Boolean = true,
   val hapticsEnabled: Boolean = true,
   val keyboardExpanded: Boolean = true,
+  val keyboardHeightDp: Float = DEFAULT_KEYBOARD_HEIGHT_DP,
+  val ergonomicScrollEnabled: Boolean = false,
+  val ergonomicScrollRegion: ErgonomicScrollRegion = ErgonomicScrollRegion.RIGHT_EDGE,
   val disconnectAudioProfiles: Boolean = false,
   val lastHostAddress: String? = null,
-)
+) {
+  companion object {
+    const val DEFAULT_KEYBOARD_HEIGHT_DP = 264f
+  }
+}
 
 interface SettingsStore {
   val settings: StateFlow<BluekeySettings>
@@ -69,6 +88,14 @@ class SettingsRepository(context: Context) : SettingsStore {
       showClickBar = prefs.getBoolean(KEY_SHOW_CLICK_BAR, true),
       hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
       keyboardExpanded = prefs.getBoolean(KEY_KEYBOARD_EXPANDED, true),
+      keyboardHeightDp = prefs.getFloat(
+        KEY_KEYBOARD_HEIGHT_DP,
+        BluekeySettings.DEFAULT_KEYBOARD_HEIGHT_DP,
+      ),
+      ergonomicScrollEnabled = prefs.getBoolean(KEY_ERGONOMIC_SCROLL_ENABLED, false),
+      ergonomicScrollRegion = ErgonomicScrollRegion.fromName(
+        prefs.getString(KEY_ERGONOMIC_SCROLL_REGION, null),
+      ),
       disconnectAudioProfiles = prefs.getBoolean(KEY_DISCONNECT_AUDIO_PROFILES, false),
       lastHostAddress = prefs.getString(KEY_LAST_HOST_ADDRESS, null),
     )
@@ -82,6 +109,9 @@ class SettingsRepository(context: Context) : SettingsStore {
       putBoolean(KEY_SHOW_CLICK_BAR, value.showClickBar)
       putBoolean(KEY_HAPTICS, value.hapticsEnabled)
       putBoolean(KEY_KEYBOARD_EXPANDED, value.keyboardExpanded)
+      putFloat(KEY_KEYBOARD_HEIGHT_DP, value.keyboardHeightDp)
+      putBoolean(KEY_ERGONOMIC_SCROLL_ENABLED, value.ergonomicScrollEnabled)
+      putString(KEY_ERGONOMIC_SCROLL_REGION, value.ergonomicScrollRegion.name)
       putBoolean(KEY_DISCONNECT_AUDIO_PROFILES, value.disconnectAudioProfiles)
       if (value.lastHostAddress == null) {
         remove(KEY_LAST_HOST_ADDRESS)
@@ -100,6 +130,9 @@ class SettingsRepository(context: Context) : SettingsStore {
     const val KEY_SHOW_CLICK_BAR = "show_click_bar"
     const val KEY_HAPTICS = "haptics_enabled"
     const val KEY_KEYBOARD_EXPANDED = "keyboard_expanded"
+    const val KEY_KEYBOARD_HEIGHT_DP = "keyboard_height_dp"
+    const val KEY_ERGONOMIC_SCROLL_ENABLED = "ergonomic_scroll_enabled"
+    const val KEY_ERGONOMIC_SCROLL_REGION = "ergonomic_scroll_region"
     const val KEY_DISCONNECT_AUDIO_PROFILES = "disconnect_audio_profiles"
     const val KEY_LAST_HOST_ADDRESS = "last_host_address"
     const val KEY_DESCRIPTOR_REVISION = "hid_descriptor_revision"
