@@ -1,0 +1,37 @@
+Bluekey
+=======
+A native Android application that turns an Android phone into a wireless Bluetooth trackpad and collapsible PC keyboard.
+
+
+Compatibility
+-------------
+* Phone: Android 9 (API 28) or higher with Bluetooth HID Device
+  profile support (`BluetoothHidDevice`).
+* Host PC: Linux (BlueZ), Windows, and macOS over standard Bluetooth
+  Classic HID (no companion software required on the PC).
+
+
+Setup
+-----
+* Build and install the debug APK:  
+     ./gradlew assembleDebug --no-daemon --max-workers=2
+     adb install -r app/build/outputs/apk/debug/app-debug.apk
+* Open Bluekey on the phone and grant Bluetooth permissions.
+* Tap the host status pill to open the PC connection sheet, make the phone discoverable 
+  pair from your PC's Bluetooth settings.
+
+
+HOW IT WORKS
+------------
+Bluekey registers a composite Bluetooth HID Device SDP application (`BluetoothHidDevice.SUBCLASS1_COMBO`) 
+from a foreground service (`BluekeyConnectionService`, `connectedDevice` type) 
+using three standard HID Report IDs:
+
+    * Report ID 1: 8-byte 6KRO Keyboard input + 1-byte host LED output.
+    * Report ID 2: 5-byte Relative Mouse input (buttons, X, Y, Wheel, AC Pan).
+    * Report ID 3: 2-byte Consumer Control media keys.
+
+Touch gestures are processed by `TrackpadGestureProcessor` and queued into 
+`ConflatedMotionAccumulator`, which flushes coalesced deltas over
+`BluetoothHidDevice.sendReport()` at ~55 Hz (`18 ms` interval) to keep pointer motion
+smooth without starving co-located 2.4 GHz Bluetooth audio or BLE peripherals.
