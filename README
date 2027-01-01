@@ -21,11 +21,10 @@ Setup
   pair from your PC's Bluetooth settings.
 
 
-HOW IT WORKS
-------------
-Bluekey registers a composite Bluetooth HID Device SDP application (`BluetoothHidDevice.SUBCLASS1_COMBO`) 
-from a foreground service (`BluekeyConnectionService`, `connectedDevice` type) 
-using three standard HID Report IDs:
+Tech-specific foot note
+-----------------------
+Bluekey registers a composite Bluetooth HID Device SDP application
+from a foreground service using three standard HID Report IDs:
 
     * Report ID 1: 8-byte 6KRO Keyboard input + 1-byte host LED output.
     * Report ID 2: 5-byte Relative Mouse input (buttons, X, Y, Wheel, AC Pan).
